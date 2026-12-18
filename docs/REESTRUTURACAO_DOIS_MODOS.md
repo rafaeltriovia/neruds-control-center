@@ -129,6 +129,30 @@ Muse propõe  ->  humano aprova/recusa  ->  execução com escopo mínimo
 
 ## 6. O que as fatias entregam
 
+### Onda 3 (entregue nesta branch)
+
+- **Token de serviço do Muse**: a coordenação cria na tela Muse
+  (modo Avançado, seção "Acesso do Muse") um acesso com nome e validade
+  padrão de 90 dias (teto 365). O segredo (`ncc_svc_...`) aparece **uma
+  única vez**; a bridge guarda só o hash SHA-256, compara em tempo
+  constante e registra criação, uso e revogação na auditoria.
+- **Escopos fechados e mínimos**: `proposals:create` e
+  `proposals:result`. Com o token, o Muse registra propostas (que
+  nascem pendentes, como as demais) e resultados de propostas já
+  aprovadas por uma pessoa. O token **não** aprova/recusa, não lista
+  propostas, não gerencia tokens e não acessa nenhum outro endpoint
+  (403 fora de escopo; 401 se inválido, expirado ou revogado), com
+  limite de 60 requisições/minuto por token (429).
+- Na auditoria, o ator é `muse (serviço: <nome do token>)`.
+- Como o Muse usa (exemplo com placeholder, nunca commitar segredo):
+
+  ```bash
+  curl -X POST "$BRIDGE/copilot/proposals" \
+    -H "Authorization: Bearer ncc_svc_<segredo-guardado-no-cofre>" \
+    -H "Content-Type: application/json" \
+    -d '{"kind":"completar_publicacao","title":"...","description":"...","payload":{},"risk":"baixo"}'
+  ```
+
 ### Onda 2 (entregue nesta branch)
 
 - **Modo persistido** entre aberturas (`shared_preferences`): a abertura
@@ -166,7 +190,7 @@ Muse propõe  ->  humano aprova/recusa  ->  execução com escopo mínimo
 |---|---|---|
 | 1 (esta) | Dois modos + caixa de propostas do Muse com aprovação e auditoria | Testes da bridge verdes; revisão do PR; conferência visual do app |
 | 2 (entregue) | Persistir o modo entre aberturas; tarefas guiadas passo a passo (assistente de notícia, completar publicação, minhas pendências) | Extensionista real completa uma tarefa sem ajuda em teste acompanhado |
-| 3 | Muse registra propostas direto (token de serviço com escopo só de proposta, sem sessão humana) | Revisão de segurança do token; rate-limit; expiração de propostas pendentes |
+| 3 (entregue) | Muse registra propostas direto (token de serviço com escopo só de proposta/resultado, sem sessão humana) | Revisão de segurança do token feita na entrega; rate-limit e expiração do token ativos; expiração de propostas pendentes fica para a onda 4 |
 | 4 | Execução assistida de tipos de baixo risco (ex.: criar rascunho) pela bridge, sempre gerando rascunho | Backup/restore testado; rollback demonstrado; aprovação da coordenação por tipo |
 | 5 | Publicação continua manual; avaliar fila única de decisões (revisão de notícia + propostas Muse) | Métricas de tempo de decisão e de retrabalho da equipe |
 

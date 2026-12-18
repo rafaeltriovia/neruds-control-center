@@ -11,6 +11,7 @@ BRIDGE_DIR = Path(__file__).resolve().parent.parent
 if str(BRIDGE_DIR) not in sys.path:
     sys.path.insert(0, str(BRIDGE_DIR))
 
+import copilot_store
 import identity_store
 import main
 import mission_store
@@ -31,6 +32,7 @@ def temp_db(tmp_path, monkeypatch):
     mission_store.init_db()
     rss_store.init_rss_db()
     review_store.init_review_db()
+    copilot_store.init_copilot_db()
     identity_store.init_db()
 
     # Clear main.py in-memory sessions and portal read cache

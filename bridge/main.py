@@ -25,6 +25,7 @@ from weakref import WeakValueDictionary
 import httpx
 
 import content_map
+import copilot_store
 import identity_store
 import mission_automation
 import mission_store
@@ -402,6 +403,30 @@ class DraftReviewDecision(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
 
 
+class CopilotProposalCreate(BaseModel):
+    kind: str = Field(min_length=3, max_length=60)
+    title: str = Field(min_length=3, max_length=300)
+    description: str = Field(min_length=3, max_length=5000)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    risk: str = Field(default="baixo", max_length=20)
+
+
+class CopilotDecision(BaseModel):
+    decision: str
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class CopilotResult(BaseModel):
+    result: str
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class CopilotServiceTokenCreate(BaseModel):
+    name: str = Field(min_length=3, max_length=80)
+    scopes: list[str] | None = None
+    expires_days: int | None = Field(default=None, ge=1, le=365)
+
+
 class IdentityAccountCreate(BaseModel):
     name: str = Field(min_length=2, max_length=60)
     mail: str = Field(min_length=5, max_length=254)
@@ -447,6 +472,17 @@ def bearer_token(authorization: str | None) -> str:
 
 def require_session(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     token = bearer_token(authorization)
+    if copilot_store.is_service_token(token):
+        # Token de serviço só vale nos endpoints /copilot permitidos.
+        # Válido fora de escopo: 403. Inválido/expirado/revogado: 401.
+        try:
+            copilot_store.authenticate_service_token(token)
+        except copilot_store.ServiceTokenError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        raise HTTPException(
+            status_code=403,
+            detail="Token de serviço sem escopo para esta ação.",
+        )
     session = SESSIONS.get(token)
     if not session:
         raise HTTPException(status_code=401, detail="Sessão expirada ou inválida.")
@@ -3164,3 +3200,177 @@ def mission_work_item_update(
             status_code=404,
             detail="Atividade complementar não encontrada.",
         )
+
+
+# ---------------------------------------------------------------------------
+# Muse (modo Avançado): propostas de ação com aprovação humana.
+# O Muse propõe; quem pode revisar aprova/recusa; a execução acontece fora
+# da bridge e o resultado é registrado. Nada é executado automaticamente e
+# nada é publicado sem aprovação (docs/REESTRUTURACAO_DOIS_MODOS.md).
+# ---------------------------------------------------------------------------
+
+
+def _require_copilot_access(session: dict[str, Any]) -> None:
+    if not (session.get("can_review", False) or session.get("can_publish", False)):
+        raise HTTPException(
+            status_code=403,
+            detail="O console Muse é do modo Avançado (revisão/coordenação).",
+        )
+
+
+def _copilot_actor(authorization: str | None, *, scope: str) -> str:
+    """Ator humano (sessão) ou de serviço (token do Muse, escopo mínimo)."""
+    token = bearer_token(authorization)
+    if copilot_store.is_service_token(token):
+        try:
+            service = copilot_store.authenticate_service_token(
+                token, required_scope=scope
+            )
+        except copilot_store.ServiceTokenError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message)
+        return service["actor"]
+    session = require_session(authorization)
+    _require_copilot_access(session)
+    return session["username"]
+
+
+def _require_token_manager(session: dict[str, Any]) -> None:
+    if not (session.get("can_publish", False) or session.get("can_admin_users", False)):
+        raise HTTPException(
+            status_code=403,
+            detail="Só coordenação/administração gerencia o acesso do Muse.",
+        )
+
+
+@app.post("/copilot/service-tokens", status_code=201)
+def copilot_create_service_token(
+    payload: CopilotServiceTokenCreate,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_token_manager(session)
+    try:
+        token = copilot_store.create_service_token(
+            name=payload.name,
+            scopes=payload.scopes,
+            created_by=session["username"],
+            expires_days=payload.expires_days,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "token": token}
+
+
+@app.get("/copilot/service-tokens")
+def copilot_list_service_tokens(
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_token_manager(session)
+    return {"ok": True, "items": copilot_store.list_service_tokens()}
+
+
+@app.delete("/copilot/service-tokens/{token_id}")
+def copilot_revoke_service_token(
+    token_id: int,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_token_manager(session)
+    try:
+        token = copilot_store.revoke_service_token(
+            token_id, actor=session["username"]
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Token não encontrado.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "token": token}
+
+
+@app.post("/copilot/proposals", status_code=201)
+def copilot_create_proposal(
+    payload: CopilotProposalCreate,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    actor = _copilot_actor(authorization, scope="proposals:create")
+    try:
+        proposal = copilot_store.create_proposal(
+            kind=payload.kind,
+            title=payload.title,
+            description=payload.description,
+            payload=payload.payload,
+            risk=payload.risk,
+            proposed_by=actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.get("/copilot/proposals")
+def copilot_list_proposals(
+    status: str | None = Query(default=None),
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    try:
+        items = copilot_store.list_proposals(status=status)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "items": items}
+
+
+@app.post("/copilot/proposals/{proposal_id}/decision")
+def copilot_decide_proposal(
+    proposal_id: int,
+    payload: CopilotDecision,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    if not session.get("can_review", False):
+        raise HTTPException(
+            status_code=403,
+            detail="Sua conta não tem permissão para aprovar propostas do Muse.",
+        )
+    try:
+        proposal = copilot_store.decide(
+            proposal_id,
+            actor=session["username"],
+            decision=payload.decision,
+            note=payload.note,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.post("/copilot/proposals/{proposal_id}/result")
+def copilot_record_result(
+    proposal_id: int,
+    payload: CopilotResult,
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
+    actor = _copilot_actor(authorization, scope="proposals:result")
+    try:
+        proposal = copilot_store.record_result(
+            proposal_id,
+            actor=actor,
+            result=payload.result,
+            note=payload.note,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.get("/copilot/audit")
+def copilot_audit(
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    return {
+        "ok": True,
+        "items": copilot_store.audit_trail(),
+        "token_items": copilot_store.service_token_audit(),
+    }

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as upstream;
 import 'package:http/testing.dart';
 import 'package:neruds_control_center/app_config.dart';
+import 'package:neruds_control_center/app_mode.dart';
 import 'package:neruds_control_center/app_session.dart';
 import 'package:neruds_control_center/bridge_http.dart' as http;
 import 'package:neruds_control_center/main.dart';
@@ -146,6 +147,7 @@ void _mockBridge({upstream.Response? Function(upstream.Request)? extra}) {
 
 void main() {
   setUp(() {
+    AppModeController.instance.resetForTesting(AppMode.avancado);
     AppSession.instance.clear();
     AppConfig.configureForTesting(
       bridgeUrl: 'https://bridge.example.test',
@@ -155,6 +157,7 @@ void main() {
   });
 
   tearDown(() {
+    AppModeController.instance.resetForTesting();
     AppSession.instance.clear();
     AppConfig.configureForTesting();
     http.resetClientForTesting();

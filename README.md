@@ -2,6 +2,16 @@
 
 Aplicativo multiplataforma para transformar a manutenção do portal [neruds.org](https://neruds.org) em fluxos guiados para extensionistas, revisores e coordenação, sem exigir acesso a SSH, VPS ou administração Drupal.
 
+O app tem dois modos: **Simples** (padrão; tarefas do dia a dia passo a
+passo, para extensionistas) e **Avançado** (navegação completa + console
+Muse, onde propostas de ação da IA só avançam com aprovação humana e
+auditoria). O modo escolhido fica salvo entre aberturas e o Simples tem
+fluxos guiados (criar notícia, completar publicação, minhas pendências).
+A coordenação pode criar um acesso de serviço para o Muse registrar
+propostas e resultados direto (tela Muse → "Acesso do Muse"); o
+token nunca aprova nada e pode ser revogado a qualquer momento.
+Ver `docs/REESTRUTURACAO_DOIS_MODOS.md`.
+
 ## Estado atual
 
 **Versão do app:** 1.0.0+1

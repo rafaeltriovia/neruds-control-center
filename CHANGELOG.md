@@ -6,6 +6,32 @@ Todas as mudanças relevantes serão registradas neste arquivo.
 
 ### Added
 
+- onda 3 da reestruturação: token de serviço do Muse
+  (`POST/GET/DELETE /copilot/service-tokens`, só coordenação/admin;
+  segredo `ncc_svc_...` exibido uma vez, hash SHA-256 em repouso,
+  expiração padrão de 90 dias, escopos fechados
+  `proposals:create`/`proposals:result`, rate-limit de 60/min e
+  auditoria de criação/uso/revogação). O Muse propõe e registra
+  resultado direto, sem conta Drupal — e continua sem poder aprovar
+  nada. App ganha a seção "Acesso do Muse" na tela Muse.
+
+- onda 2 da reestruturação em dois modos: modo Simples/Avançado
+  persistido entre aberturas (`shared_preferences`) e fluxos guiados no
+  modo Simples (assistente de notícia em 3 passos com confirmação,
+  completar publicação a partir das lacunas e minhas pendências),
+  reaproveitando os serviços existentes, sem publicar direto.
+
+- reestruturação em dois modos (Simples/Avançado) com console Muse:
+  - app ganha `app_mode.dart` (padrão Simples), alternância visível no
+    topo e na Administração, Início Simples "O que você quer fazer hoje?"
+    com tarefas guiadas e navegação curta; modo Avançado mantém tudo e
+    adiciona a página Muse;
+  - bridge ganha `copilot_store` e endpoints `/copilot/proposals`,
+    `/copilot/proposals/{id}/decision`, `/copilot/proposals/{id}/result`
+    e `/copilot/audit`: o Muse propõe, quem revisa aprova/recusa, nada
+    é executado nem publicado automaticamente, com auditoria append-only;
+  - proposta completa em `docs/REESTRUTURACAO_DOIS_MODOS.md`.
+
 - identidade e ciclo de vida de extensionistas (Onda 5 do roadmap):
   - módulo Drupal `neruds_extensionista_guard` ganha rotas
     `/neruds-control/extensionistas*` (roster, criação, bloqueio e link de

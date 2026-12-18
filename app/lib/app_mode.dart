@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Dois modos de uso do Control Center (docs/REESTRUTURACAO_DOIS_MODOS.md).
 ///
@@ -29,18 +30,19 @@ enum AppMode {
   };
 }
 
-/// Preferência de modo da sessão atual.
+/// Preferência de modo, persistida entre aberturas do app (onda 2).
 ///
-/// Segue o padrão existente de sessão/config: singleton em memória (como
-/// a sessão do app) com padrão vindo do ambiente de build
-/// (`--dart-define=NERUDS_APP_MODE=avancado`), sem nova dependência.
-/// Persistência entre aberturas do app fica para a próxima onda.
+/// Ordem de precedência na abertura:
+/// 1. `--dart-define=NERUDS_APP_MODE=avancado|simples` (build de bancada);
+/// 2. modo salvo da última vez ([restore]);
+/// 3. Simples (padrão seguro para quem está chegando).
 class AppModeController extends ChangeNotifier {
   AppModeController._();
 
   static final AppModeController instance = AppModeController._();
 
   static const _fromEnvironment = String.fromEnvironment('NERUDS_APP_MODE');
+  static const _prefsKey = 'neruds_app_mode';
 
   AppMode _mode = _fromEnvironment == 'avancado'
       ? AppMode.avancado
@@ -50,14 +52,40 @@ class AppModeController extends ChangeNotifier {
   bool get isSimple => _mode == AppMode.simples;
   bool get isAdvanced => _mode == AppMode.avancado;
 
+  /// Restaura o modo salvo. Chamado uma vez na abertura do app; se o
+  /// ambiente de build definiu o modo, ele manda e nada é restaurado.
+  /// Falha de leitura nunca trava a abertura: fica o padrão.
+  Future<void> restore() async {
+    if (_fromEnvironment.isNotEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_prefsKey);
+      final restored = switch (saved) {
+        'avancado' => AppMode.avancado,
+        'simples' => AppMode.simples,
+        _ => null,
+      };
+      if (restored != null && restored != _mode) {
+        _mode = restored;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Sem persistência legível, o app abre no Simples.
+    }
+  }
+
   void setMode(AppMode value) {
     if (value == _mode) return;
     _mode = value;
     notifyListeners();
+    // Persiste sem bloquear a interface; erro aqui só significa que a
+    // próxima abertura volta ao padrão.
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString(_prefsKey, value.name))
+        .catchError((_) => false);
   }
 
-  void toggle() =>
-      setMode(isSimple ? AppMode.avancado : AppMode.simples);
+  void toggle() => setMode(isSimple ? AppMode.avancado : AppMode.simples);
 
   @visibleForTesting
   void resetForTesting([AppMode value = AppMode.simples]) {

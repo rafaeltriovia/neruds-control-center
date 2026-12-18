@@ -6,6 +6,15 @@ Todas as mudanças relevantes serão registradas neste arquivo.
 
 ### Added
 
+- onda 3 da reestruturação: token de serviço do Muse
+  (`POST/GET/DELETE /copilot/service-tokens`, só coordenação/admin;
+  segredo `ncc_svc_...` exibido uma vez, hash SHA-256 em repouso,
+  expiração padrão de 90 dias, escopos fechados
+  `proposals:create`/`proposals:result`, rate-limit de 60/min e
+  auditoria de criação/uso/revogação). O Muse propõe e registra
+  resultado direto, sem conta Drupal — e continua sem poder aprovar
+  nada. App ganha a seção "Acesso do Muse" na tela Muse.
+
 - onda 2 da reestruturação em dois modos: modo Simples/Avançado
   persistido entre aberturas (`shared_preferences`) e fluxos guiados no
   modo Simples (assistente de notícia em 3 passos com confirmação,

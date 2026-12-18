@@ -13,10 +13,16 @@ import 'onboarding_card.dart';
 import 'opportunities_page.dart';
 import 'ops_page.dart';
 import 'portal_read.dart';
+import 'simple_flows.dart';
 import 'session_widgets.dart';
 import 'workflow_widgets.dart';
 
-void main() => runApp(const NerudsControlApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Onda 2: volta ao modo da última abertura (padrão Simples).
+  await AppModeController.instance.restore();
+  runApp(const NerudsControlApp());
+}
 
 class NerudsControlApp extends StatelessWidget {
   const NerudsControlApp({super.key});
@@ -960,7 +966,15 @@ class _SimpleHome extends StatelessWidget {
               description:
                   'Conte a novidade com suas palavras. Vira um rascunho '
                   'para a equipe revisar.',
-              onPressed: () => onSelectKey('conteudo'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Criar uma notícia')),
+                    body: const SimpleNewsWizardPage(),
+                  ),
+                ),
+              ),
             ),
             _TaskCard(
               icon: Icons.drafts_outlined,
@@ -976,7 +990,17 @@ class _SimpleHome extends StatelessWidget {
               description:
                   'Preencha o que falta numa publicação: ano, revista, '
                   'resumo, capa. Com a fonte do lado.',
-              onPressed: () => onSelectKey('inventario'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(
+                      title: const Text('Completar uma publicação'),
+                    ),
+                    body: const SimpleCompletePublicationPage(),
+                  ),
+                ),
+              ),
             ),
             _TaskCard(
               icon: Icons.checklist_outlined,
@@ -984,7 +1008,15 @@ class _SimpleHome extends StatelessWidget {
               description:
                   'Suas tarefas no inventário, na ordem do que fazer '
                   'primeiro.',
-              onPressed: () => onSelectKey('inventario'),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('Minhas pendências')),
+                    body: const SimplePendingPage(),
+                  ),
+                ),
+              ),
             ),
             _TaskCard(
               icon: Icons.support_agent_outlined,

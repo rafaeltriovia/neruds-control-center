@@ -1,7 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mission_store import connect, utcnow
@@ -65,6 +71,29 @@ def init_copilot_db() -> None:
                 id INTEGER PRIMARY KEY,
                 proposal_id INTEGER NOT NULL
                     REFERENCES copilot_proposal(id),
+                actor TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                note TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS copilot_service_token (
+                id INTEGER PRIMARY KEY,
+                token_key TEXT NOT NULL UNIQUE,
+                token_hash TEXT NOT NULL,
+                name TEXT NOT NULL,
+                scopes_json TEXT NOT NULL,
+                created_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                last_used_at TEXT,
+                revoked_at TEXT,
+                revoked_by TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS copilot_token_audit (
+                id INTEGER PRIMARY KEY,
+                token_id INTEGER REFERENCES copilot_service_token(id),
                 actor TEXT NOT NULL,
                 event_type TEXT NOT NULL,
                 note TEXT,
@@ -283,5 +312,193 @@ def audit_trail(limit: int = 200) -> list[dict[str, Any]]:
         ).fetchall()
         return [dict(row) for row in rows]
 
+
+
+# ---------------------------------------------------------------------------
+# Token de serviço do Muse (onda 3).
+# O Muse registra propostas e resultados direto, sem sessão humana, mas
+# nunca aprova nada: escopos fechados, expiração, revogação e auditoria.
+# Só o hash SHA-256 do segredo é persistido; o segredo aparece uma vez.
+# ---------------------------------------------------------------------------
+
+SERVICE_TOKEN_PREFIX = "ncc_svc_"
+SERVICE_SCOPES = {"proposals:create", "proposals:result"}
+SERVICE_TOKEN_DEFAULT_DAYS = 90
+SERVICE_TOKEN_MAX_DAYS = 365
+SERVICE_RATE_LIMIT_PER_MINUTE = 60
+
+_rate_lock = threading.Lock()
+_rate_hits: dict[int, deque[float]] = defaultdict(deque)
+
+
+class ServiceTokenError(Exception):
+    """Token inválido/expirado/revogado (401) ou fora de escopo (403)."""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+
+def _token_hash(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def _token_audit(conn, token_id, actor, event, note=None):
+    conn.execute(
+        "INSERT INTO copilot_token_audit (token_id,actor,event_type,note,created_at)"
+        " VALUES (?,?,?,?,?)",
+        (token_id, actor, event, note, utcnow()),
+    )
+
+
+def _row_to_token(row) -> dict[str, Any]:
+    data = dict(row)
+    data.pop("token_hash", None)
+    data.pop("token_key", None)
+    try:
+        data["scopes"] = json.loads(data.pop("scopes_json") or "[]")
+    except (TypeError, ValueError):
+        data["scopes"] = []
+    data["revoked"] = bool(data.get("revoked_at"))
+    return data
+
+
+def create_service_token(*, name, scopes, created_by, expires_days=None):
+    init_copilot_db()
+    name = (name or "").strip()
+    if len(name) < 3:
+        raise ValueError("nome do token é obrigatório")
+    scopes = list(scopes or sorted(SERVICE_SCOPES))
+    if not scopes or not set(scopes) <= SERVICE_SCOPES:
+        raise ValueError("escopo de serviço inválido")
+    days = SERVICE_TOKEN_DEFAULT_DAYS if expires_days is None else int(expires_days)
+    if days < 1 or days > SERVICE_TOKEN_MAX_DAYS:
+        raise ValueError("validade deve ser de 1 a 365 dias")
+    now = datetime.now(timezone.utc)
+    token_key = secrets.token_hex(6)
+    secret = f"{SERVICE_TOKEN_PREFIX}{token_key}_{secrets.token_urlsafe(32)}"
+    with connect() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO copilot_service_token
+              (token_key,token_hash,name,scopes_json,created_by,created_at,expires_at)
+            VALUES (?,?,?,?,?,?,?)
+            """,
+            (token_key, _token_hash(secret), name,
+             json.dumps(sorted(set(scopes))), created_by,
+             now.isoformat(), (now + timedelta(days=days)).isoformat()),
+        )
+        token_id = int(cursor.lastrowid)
+        _token_audit(conn, token_id, created_by, "token_criado",
+                     "escopos: " + ",".join(sorted(set(scopes))))
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM copilot_service_token WHERE id=?", (token_id,)
+        ).fetchone()
+    result = _row_to_token(row)
+    result["secret"] = secret  # única vez que o segredo sai da bridge
+    return result
+
+
+def list_service_tokens() -> list[dict[str, Any]]:
+    init_copilot_db()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM copilot_service_token ORDER BY id DESC"
+        ).fetchall()
+        return [_row_to_token(row) for row in rows]
+
+
+def revoke_service_token(token_id: int, *, actor: str) -> dict[str, Any]:
+    init_copilot_db()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM copilot_service_token WHERE id=?", (int(token_id),)
+        ).fetchone()
+        if not row:
+            raise KeyError(token_id)
+        if row["revoked_at"]:
+            raise ValueError("token já revogado")
+        conn.execute(
+            "UPDATE copilot_service_token SET revoked_at=?, revoked_by=? WHERE id=?",
+            (utcnow(), actor, int(token_id)),
+        )
+        _token_audit(conn, int(token_id), actor, "token_revogado")
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM copilot_service_token WHERE id=?", (int(token_id),)
+        ).fetchone()
+    return _row_to_token(row)
+
+
+def is_service_token(value: str | None) -> bool:
+    return bool(value) and value.startswith(SERVICE_TOKEN_PREFIX)
+
+
+def authenticate_service_token(secret: str, *, required_scope: str | None = None):
+    """Valida o token e devolve metadados + ator. Levanta ServiceTokenError."""
+    init_copilot_db()
+    parts = (secret or "").split("_", 3)
+    # ncc_svc_<key>_<segredo>
+    if len(parts) != 4 or not parts[2]:
+        raise ServiceTokenError(401, "Token de serviço inválido.")
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM copilot_service_token WHERE token_key=?", (parts[2],)
+        ).fetchone()
+        if not row or not hmac.compare_digest(row["token_hash"], _token_hash(secret)):
+            raise ServiceTokenError(401, "Token de serviço inválido.")
+        if row["revoked_at"]:
+            raise ServiceTokenError(401, "Token de serviço revogado.")
+        try:
+            expires = datetime.fromisoformat(row["expires_at"])
+        except ValueError:
+            raise ServiceTokenError(401, "Token de serviço inválido.")
+        if expires <= datetime.now(timezone.utc):
+            raise ServiceTokenError(401, "Token de serviço expirado.")
+        token = _row_to_token(row)
+        if required_scope is not None and required_scope not in token["scopes"]:
+            _token_audit(conn, token["id"], f"muse (serviço: {token['name']})",
+                         "token_escopo_negado", required_scope)
+            conn.commit()
+            raise ServiceTokenError(
+                403, "Token de serviço sem escopo para esta ação.")
+        # Rate limit simples por token (janela móvel de 60s, em memória).
+        now_mono = time.monotonic()
+        with _rate_lock:
+            hits = _rate_hits[token["id"]]
+            while hits and now_mono - hits[0] >= 60:
+                hits.popleft()
+            if len(hits) >= SERVICE_RATE_LIMIT_PER_MINUTE:
+                raise ServiceTokenError(
+                    429, "Limite de requisições do token atingido; tente em instantes.")
+            hits.append(now_mono)
+        actor = f"muse (serviço: {token['name']})"
+        conn.execute(
+            "UPDATE copilot_service_token SET last_used_at=? WHERE id=?",
+            (utcnow(), token["id"]),
+        )
+        _token_audit(conn, token["id"], actor, "token_usado", required_scope)
+        conn.commit()
+    token["actor"] = actor
+    return token
+
+
+def service_token_audit(limit: int = 200) -> list[dict[str, Any]]:
+    init_copilot_db()
+    limit = max(1, min(int(limit), 1000))
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT a.id, a.token_id, a.actor, a.event_type, a.note, a.created_at,
+                   t.name AS token_name
+            FROM copilot_token_audit a
+            LEFT JOIN copilot_service_token t ON t.id = a.token_id
+            ORDER BY a.id DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 init_copilot_db()

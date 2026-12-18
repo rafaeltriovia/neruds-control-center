@@ -127,7 +127,28 @@ Muse propõe  ->  humano aprova/recusa  ->  execução com escopo mínimo
    payload; produção só é tocada dentro de uma proposta aprovada e com
    o mesmo gate humano de qualquer publicação.
 
-## 6. O que esta fatia entrega
+## 6. O que as fatias entregam
+
+### Onda 2 (entregue nesta branch)
+
+- **Modo persistido** entre aberturas (`shared_preferences`): a abertura
+  restaura o último modo; sem nada salvo, Simples. O override
+  `--dart-define=NERUDS_APP_MODE` continua mandando em build de bancada.
+- **Fluxos guiados** (`app/lib/simple_flows.dart`), uma decisão por tela,
+  "Passo X de Y", botões grandes e linguagem comum:
+  - *Criar uma notícia*: título → texto → conferir → confirmação →
+    rascunho para revisão (nunca publica direto; foto entra depois, com
+    a revisão, pois o serviço atual não recebe imagem);
+  - *Completar uma publicação*: lista do que falta por publicação
+    (serviço de lacunas existente) e tela do que preencher, com abertura
+    da ficha no portal;
+  - *Minhas pendências*: rascunhos próprios aguardando ajuste/revisão +
+    tarefas do inventário atribuídas à conta, numa lista só, com estado
+    vazio amigável.
+- Nenhum endpoint novo na bridge e nenhuma permissão nova: extensionista
+  continua sem publicar.
+
+### Onda 1
 
 - Este documento.
 - Bridge: `copilot_store.py` (SQLite no mesmo banco das missões, padrão
@@ -144,7 +165,7 @@ Muse propõe  ->  humano aprova/recusa  ->  execução com escopo mínimo
 | Onda | Entrega | Gate para avançar |
 |---|---|---|
 | 1 (esta) | Dois modos + caixa de propostas do Muse com aprovação e auditoria | Testes da bridge verdes; revisão do PR; conferência visual do app |
-| 2 | Persistir o modo entre aberturas; tarefas guiadas passo a passo dentro de Conteúdo/Inventário (wizard de notícia e de ficha) | Extensionista real completa uma tarefa sem ajuda em teste acompanhado |
+| 2 (entregue) | Persistir o modo entre aberturas; tarefas guiadas passo a passo (assistente de notícia, completar publicação, minhas pendências) | Extensionista real completa uma tarefa sem ajuda em teste acompanhado |
 | 3 | Muse registra propostas direto (token de serviço com escopo só de proposta, sem sessão humana) | Revisão de segurança do token; rate-limit; expiração de propostas pendentes |
 | 4 | Execução assistida de tipos de baixo risco (ex.: criar rascunho) pela bridge, sempre gerando rascunho | Backup/restore testado; rollback demonstrado; aprovação da coordenação por tipo |
 | 5 | Publicação continua manual; avaliar fila única de decisões (revisão de notícia + propostas Muse) | Métricas de tempo de decisão e de retrabalho da equipe |

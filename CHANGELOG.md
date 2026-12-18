@@ -6,6 +6,12 @@ Todas as mudanças relevantes serão registradas neste arquivo.
 
 ### Added
 
+- onda 2 da reestruturação em dois modos: modo Simples/Avançado
+  persistido entre aberturas (`shared_preferences`) e fluxos guiados no
+  modo Simples (assistente de notícia em 3 passos com confirmação,
+  completar publicação a partir das lacunas e minhas pendências),
+  reaproveitando os serviços existentes, sem publicar direto.
+
 - reestruturação em dois modos (Simples/Avançado) com console Muse:
   - app ganha `app_mode.dart` (padrão Simples), alternância visível no
     topo e na Administração, Início Simples "O que você quer fazer hoje?"

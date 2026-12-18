@@ -306,10 +306,13 @@ class _ControlHomeState extends State<ControlHome> {
         final wide = constraints.maxWidth >= 960;
         return Scaffold(
           appBar: AppBar(
-            title: const Text(
-              'NERUDS',
-              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1),
-            ),
+            title: constraints.maxWidth >= 480
+                ? const Text(
+                    'NERUDS',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1),
+                  )
+                : null,
             actions: [
               const _ModeToggle(),
               const SizedBox(width: 4),
@@ -338,7 +341,7 @@ class _ControlHomeState extends State<ControlHome> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         const Icon(Icons.account_circle_outlined),
-                        if (constraints.maxWidth >= 600) ...[
+                        if (constraints.maxWidth >= 820) ...[
                           const SizedBox(width: 8),
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 220),
@@ -820,22 +823,39 @@ class _ModeToggle extends StatelessWidget {
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
+        // Em telas estreitas ou texto ampliado, só ícones: o rótulo completo
+        // estourava a AppBar (overflow nos testes de tela estreita).
+        final width = MediaQuery.sizeOf(context).width;
+        if (width < 560) {
+          // Um botão só: alterna o modo sem estourar a AppBar estreita.
+          final avancado = controller.mode == AppMode.avancado;
+          return IconButton(
+            tooltip: avancado ? 'Modo Avançado (toque para Simples)' : 'Modo Simples (toque para Avançado)',
+            icon: Icon(avancado ? Icons.tune_outlined : Icons.wb_sunny_outlined),
+            onPressed: () => controller
+                .setMode(avancado ? AppMode.simples : AppMode.avancado),
+          );
+        }
+        final showLabels = width >= 700 &&
+            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
         return SegmentedButton<AppMode>(
           showSelectedIcon: false,
           style: const ButtonStyle(
             visualDensity: VisualDensity.compact,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          segments: const [
+          segments: [
             ButtonSegment(
               value: AppMode.simples,
-              icon: Icon(Icons.wb_sunny_outlined, size: 18),
-              label: Text('Simples'),
+              icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+              label: showLabels ? const Text('Simples') : null,
+              tooltip: 'Modo Simples',
             ),
             ButtonSegment(
               value: AppMode.avancado,
-              icon: Icon(Icons.tune_outlined, size: 18),
-              label: Text('Avançado'),
+              icon: const Icon(Icons.tune_outlined, size: 18),
+              label: showLabels ? const Text('Avançado') : null,
+              tooltip: 'Modo Avançado',
             ),
           ],
           selected: {controller.mode},

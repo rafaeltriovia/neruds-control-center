@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'app_mode.dart';
 import 'app_session.dart';
 import 'attention_panel.dart';
+import 'copilot_page.dart';
 import 'drupal_api.dart';
 import 'editorial_page.dart';
 import 'identity_page.dart';
@@ -112,7 +114,8 @@ class ControlHome extends StatefulWidget {
 class _ControlHomeState extends State<ControlHome> {
   final DrupalApi api = DrupalApi();
   final PortalReadApi _readApi = PortalReadApi();
-  final Set<int> _visited = {0};
+  final Set<String> _visited = {'inicio'};
+  String _currentKey = 'inicio';
   int index = 0;
   bool _leaving = false;
   late Future<PortalSnapshot> snapshot;
@@ -125,14 +128,84 @@ class _ControlHomeState extends State<ControlHome> {
     snapshot = api.loadSnapshot();
     if (AppSession.instance.authenticated) _reloadAttention();
     AppSession.instance.addListener(_sessionChanged);
+    AppModeController.instance.addListener(_modeChanged);
+  }
+
+  /// Páginas visíveis conforme o modo. No Simples, só o dia a dia;
+  /// Monitoramento, Oportunidades, Muse e Administração são do Avançado.
+  List<({String key, String label, IconData icon})> _destinations() {
+    final session = AppSession.instance;
+    final advanced = AppModeController.instance.isAdvanced;
+    return [
+      (key: 'inicio', label: 'Início', icon: Icons.home_outlined),
+      (key: 'conteudo', label: 'Conteúdo', icon: Icons.edit_note_outlined),
+      (key: 'inventario', label: 'Inventário', icon: Icons.inventory_2_outlined),
+      if (advanced) ...[
+        (
+          key: 'monitoramento',
+          label: 'Monitoramento',
+          icon: Icons.monitor_heart_outlined,
+        ),
+        (
+          key: 'oportunidades',
+          label: 'Oportunidades',
+          icon: Icons.rss_feed_outlined,
+        ),
+        (
+          key: 'copilot',
+          label: 'Muse',
+          icon: Icons.smart_toy_outlined,
+        ),
+        if (session.canAdminUsers)
+          (
+            key: 'admin',
+            label: 'Administração',
+            icon: Icons.manage_accounts_outlined,
+          ),
+      ],
+    ];
+  }
+
+  void _modeChanged() {
+    if (!mounted) return;
+    final keys = _destinations().map((item) => item.key).toList();
+    setState(() {
+      if (!keys.contains(_currentKey)) _currentKey = 'inicio';
+      _visited.add(_currentKey);
+      index = keys.indexOf(_currentKey);
+    });
+  }
+
+  void _selectKey(String key) {
+    if (_leaving) return;
+    final keys = _destinations().map((item) => item.key).toList();
+    if (!keys.contains(key)) key = 'inicio';
+    setState(() {
+      _visited.add(key);
+      _currentKey = key;
+      index = keys.indexOf(key);
+    });
+  }
+
+  /// Índices antigos usados por painéis existentes (atenção/onboarding):
+  /// 0 início, 1 conteúdo, 2 inventário, 3 monitoramento, 4 oportunidades,
+  /// 5 administração. Áreas ocultas no modo Simples voltam ao Início.
+  void _selectLegacy(int value) {
+    const keys = [
+      'inicio',
+      'conteudo',
+      'inventario',
+      'monitoramento',
+      'oportunidades',
+      'admin',
+    ];
+    _selectKey(value >= 0 && value < keys.length ? keys[value] : 'inicio');
   }
 
   void _sessionChanged() {
     if (!mounted) return;
     _reloadAttention();
-    setState(() {
-      if (index == 5 && !AppSession.instance.canAdminUsers) index = 0;
-    });
+    _modeChanged();
   }
 
   Future<void> _reloadAttention() async {
@@ -162,6 +235,7 @@ class _ControlHomeState extends State<ControlHome> {
   @override
   void dispose() {
     AppSession.instance.removeListener(_sessionChanged);
+    AppModeController.instance.removeListener(_modeChanged);
     super.dispose();
   }
 
@@ -171,11 +245,9 @@ class _ControlHomeState extends State<ControlHome> {
   }
 
   void _select(int value) {
-    if (_leaving) return;
-    setState(() {
-      _visited.add(value);
-      index = value;
-    });
+    final keys = _destinations().map((item) => item.key).toList();
+    if (value < 0 || value >= keys.length) return;
+    _selectKey(keys[value]);
   }
 
   Future<void> _logout() async {
@@ -189,60 +261,45 @@ class _ControlHomeState extends State<ControlHome> {
   Widget build(BuildContext context) {
     final session = AppSession.instance;
     final epoch = session.identityEpoch;
-    final destinations = [
-      const NavigationDestination(
-        icon: Icon(Icons.home_outlined),
-        label: 'Início',
-      ),
-      const NavigationDestination(
-        icon: Icon(Icons.edit_note_outlined),
-        label: 'Conteúdo',
-      ),
-      const NavigationDestination(
-        icon: Icon(Icons.inventory_2_outlined),
-        label: 'Inventário',
-      ),
-      const NavigationDestination(
-        icon: Icon(Icons.monitor_heart_outlined),
-        label: 'Monitoramento',
-      ),
-      const NavigationDestination(
-        icon: Icon(Icons.rss_feed_outlined),
-        label: 'Oportunidades',
-      ),
-      if (session.canAdminUsers)
-        const NavigationDestination(
-          icon: Icon(Icons.manage_accounts_outlined),
-          label: 'Administração',
-        ),
-    ];
+    final destinationItems = _destinations();
+    final destinations = destinationItems
+        .map(
+          (item) => NavigationDestination(
+            icon: Icon(item.icon),
+            label: item.label,
+          ),
+        )
+        .toList();
     // Lazy first visit, retained afterwards. Identity changes create fresh pages.
-    final pages = [
-      DashboardPage(
-        snapshot: snapshot,
-        attention: _attention,
-        attentionLoading: _attentionLoading,
-        onRefresh: refresh,
-        onSelect: _select,
-      ),
-      if (_visited.contains(1))
-        EditorialPage(key: ValueKey('editorial-$epoch'))
-      else
-        const SizedBox.shrink(),
-      if (_visited.contains(2))
-        MissionPage(key: ValueKey('mission-$epoch'))
-      else
-        const SizedBox.shrink(),
-      if (_visited.contains(3))
-        MonitoringPage(key: ValueKey('monitoring-$epoch'), onNavigate: _select)
-      else
-        const SizedBox.shrink(),
-      if (_visited.contains(4))
-        OpportunitiesPage(key: ValueKey('opportunities-$epoch'))
-      else
-        const SizedBox.shrink(),
-      if (session.canAdminUsers) AdminPage(key: ValueKey('admin-$epoch')),
-    ];
+    Widget pageFor(String key) {
+      if (!_visited.contains(key)) return const SizedBox.shrink();
+      return switch (key) {
+        'inicio' => DashboardPage(
+          snapshot: snapshot,
+          attention: _attention,
+          attentionLoading: _attentionLoading,
+          onRefresh: refresh,
+          onSelect: _selectLegacy,
+          onSelectKey: _selectKey,
+        ),
+        'conteudo' => EditorialPage(key: ValueKey('editorial-$epoch')),
+        'inventario' => MissionPage(key: ValueKey('mission-$epoch')),
+        'monitoramento' => MonitoringPage(
+          key: ValueKey('monitoring-$epoch'),
+          onNavigate: _selectLegacy,
+        ),
+        'oportunidades' => OpportunitiesPage(
+          key: ValueKey('opportunities-$epoch'),
+        ),
+        'copilot' => CopilotPage(key: ValueKey('copilot-$epoch')),
+        'admin' => AdminPage(key: ValueKey('admin-$epoch')),
+        _ => const SizedBox.shrink(),
+      };
+    }
+
+    final pages = destinationItems.map((item) => pageFor(item.key)).toList();
+    index = destinationItems.indexWhere((item) => item.key == _currentKey);
+    if (index < 0) index = 0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -254,6 +311,8 @@ class _ControlHomeState extends State<ControlHome> {
               style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1),
             ),
             actions: [
+              const _ModeToggle(),
+              const SizedBox(width: 4),
               if (session.authenticated)
                 PopupMenuButton<String>(
                   enabled: !_leaving,
@@ -398,6 +457,7 @@ class DashboardPage extends StatelessWidget {
     required this.attentionLoading,
     required this.onRefresh,
     required this.onSelect,
+    required this.onSelectKey,
   });
 
   final Future<PortalSnapshot> snapshot;
@@ -407,9 +467,19 @@ class DashboardPage extends StatelessWidget {
   final bool attentionLoading;
   final VoidCallback onRefresh;
   final ValueChanged<int> onSelect;
+  final ValueChanged<String> onSelectKey;
 
   @override
   Widget build(BuildContext context) {
+    if (AppModeController.instance.isSimple) {
+      return _SimpleHome(
+        attention: attention,
+        attentionLoading: attentionLoading,
+        onRefresh: onRefresh,
+        onSelect: onSelect,
+        onSelectKey: onSelectKey,
+      );
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final inset = constraints.maxWidth < 600 ? 16.0 : 32.0;
@@ -686,6 +756,8 @@ class AdminPage extends StatelessWidget {
           'a continuar quando a equipe muda.',
         ),
         const SizedBox(height: 24),
+        const _ModeCard(),
+        const SizedBox(height: 12),
         Card(
           child: ListTile(
             contentPadding: const EdgeInsets.all(20),
@@ -734,6 +806,245 @@ class AdminPage extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Alternância Simples/Avançado, sempre visível na barra superior.
+class _ModeToggle extends StatelessWidget {
+  const _ModeToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppModeController.instance;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        return SegmentedButton<AppMode>(
+          showSelectedIcon: false,
+          style: const ButtonStyle(
+            visualDensity: VisualDensity.compact,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          segments: const [
+            ButtonSegment(
+              value: AppMode.simples,
+              icon: Icon(Icons.wb_sunny_outlined, size: 18),
+              label: Text('Simples'),
+            ),
+            ButtonSegment(
+              value: AppMode.avancado,
+              icon: Icon(Icons.tune_outlined, size: 18),
+              label: Text('Avançado'),
+            ),
+          ],
+          selected: {controller.mode},
+          onSelectionChanged: (selection) =>
+              controller.setMode(selection.first),
+        );
+      },
+    );
+  }
+}
+
+/// Mesmo alternador, explicado, para a página de Administração.
+class _ModeCard extends StatelessWidget {
+  const _ModeCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = AppModeController.instance;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Modo de uso',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 8),
+                Text(controller.mode.description),
+                const SizedBox(height: 12),
+                const _ModeToggle(),
+                const SizedBox(height: 8),
+                const Text(
+                  'O modo muda só a interface. Permissões continuam '
+                  'vindo da conta no portal.',
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Início do modo Simples: uma pergunta, cartões grandes, uma decisão
+/// por vez. Sem monitoramento, oportunidades ou administração.
+class _SimpleHome extends StatelessWidget {
+  const _SimpleHome({
+    required this.attention,
+    required this.attentionLoading,
+    required this.onRefresh,
+    required this.onSelect,
+    required this.onSelectKey,
+  });
+
+  final AttentionData? attention;
+  final bool attentionLoading;
+  final VoidCallback onRefresh;
+  final ValueChanged<int> onSelect;
+  final ValueChanged<String> onSelectKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final session = AppSession.instance;
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text(
+              'O que você quer fazer hoje?',
+              style: Theme.of(
+                context,
+              ).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              session.authenticated
+                  ? 'Escolha uma tarefa. Você pode parar no meio e '
+                        'continuar depois: nada é publicado sem revisão.'
+                  : 'Entre com sua conta para começar. Nada é publicado '
+                        'sem revisão de outra pessoa.',
+            ),
+            const SizedBox(height: 24),
+            if (!session.authenticated)
+              FilledButton.icon(
+                onPressed: () => showSignInDialog(context),
+                icon: const Icon(Icons.login),
+                label: const Text('Entrar com minha conta'),
+              ),
+            const SizedBox(height: 8),
+            _TaskCard(
+              icon: Icons.campaign_outlined,
+              title: 'Criar uma notícia',
+              description:
+                  'Conte a novidade com suas palavras. Vira um rascunho '
+                  'para a equipe revisar.',
+              onPressed: () => onSelectKey('conteudo'),
+            ),
+            _TaskCard(
+              icon: Icons.drafts_outlined,
+              title: 'Continuar um rascunho',
+              description:
+                  'Volte ao texto que você começou e veja o que a '
+                  'revisão pediu.',
+              onPressed: () => onSelectKey('conteudo'),
+            ),
+            _TaskCard(
+              icon: Icons.menu_book_outlined,
+              title: 'Completar uma publicação',
+              description:
+                  'Preencha o que falta numa publicação: ano, revista, '
+                  'resumo, capa. Com a fonte do lado.',
+              onPressed: () => onSelectKey('inventario'),
+            ),
+            _TaskCard(
+              icon: Icons.checklist_outlined,
+              title: 'Ver minhas pendências',
+              description:
+                  'Suas tarefas no inventário, na ordem do que fazer '
+                  'primeiro.',
+              onPressed: () => onSelectKey('inventario'),
+            ),
+            _TaskCard(
+              icon: Icons.support_agent_outlined,
+              title: 'Pedir ajuda ou revisão',
+              description:
+                  'Travou em alguma tarefa? Envie o rascunho para '
+                  'revisão e conte onde travou.',
+              onPressed: () => onSelectKey('conteudo'),
+            ),
+            const SizedBox(height: 24),
+            OnboardingCard(
+              data: attention,
+              loading: attentionLoading,
+              onNavigate: onSelect,
+            ),
+            const SizedBox(height: 16),
+            AttentionPanel(
+              data: attention,
+              loading: attentionLoading,
+              onRefresh: onRefresh,
+              onNavigate: onSelect,
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Precisa de monitoramento, oportunidades ou do Muse? '
+              'Troque para o modo Avançado no topo da tela.',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TaskCard extends StatelessWidget {
+  const _TaskCard({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String title;
+  final String description;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onPressed,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Row(
+            children: [
+              Icon(icon, size: 36),
+              const SizedBox(width: 20),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      description,
+                      style: Theme.of(context).textTheme.bodyLarge,
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right, size: 32),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

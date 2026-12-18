@@ -6,6 +6,17 @@ Todas as mudanças relevantes serão registradas neste arquivo.
 
 ### Added
 
+- reestruturação em dois modos (Simples/Avançado) com console Muse:
+  - app ganha `app_mode.dart` (padrão Simples), alternância visível no
+    topo e na Administração, Início Simples "O que você quer fazer hoje?"
+    com tarefas guiadas e navegação curta; modo Avançado mantém tudo e
+    adiciona a página Muse;
+  - bridge ganha `copilot_store` e endpoints `/copilot/proposals`,
+    `/copilot/proposals/{id}/decision`, `/copilot/proposals/{id}/result`
+    e `/copilot/audit`: o Muse propõe, quem revisa aprova/recusa, nada
+    é executado nem publicado automaticamente, com auditoria append-only;
+  - proposta completa em `docs/REESTRUTURACAO_DOIS_MODOS.md`.
+
 - identidade e ciclo de vida de extensionistas (Onda 5 do roadmap):
   - módulo Drupal `neruds_extensionista_guard` ganha rotas
     `/neruds-control/extensionistas*` (roster, criação, bloqueio e link de

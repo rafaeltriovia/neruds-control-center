@@ -5,7 +5,9 @@ Aplicativo multiplataforma para transformar a manutenção do portal [neruds.org
 O app tem dois modos: **Simples** (padrão; tarefas do dia a dia passo a
 passo, para extensionistas) e **Avançado** (navegação completa + console
 Muse, onde propostas de ação da IA só avançam com aprovação humana e
-auditoria). Ver `docs/REESTRUTURACAO_DOIS_MODOS.md`.
+auditoria). O modo escolhido fica salvo entre aberturas e o Simples tem
+fluxos guiados (criar notícia, completar publicação, minhas pendências).
+Ver `docs/REESTRUTURACAO_DOIS_MODOS.md`.
 
 ## Estado atual
 

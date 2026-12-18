@@ -7,6 +7,9 @@ passo, para extensionistas) e **Avançado** (navegação completa + console
 Muse, onde propostas de ação da IA só avançam com aprovação humana e
 auditoria). O modo escolhido fica salvo entre aberturas e o Simples tem
 fluxos guiados (criar notícia, completar publicação, minhas pendências).
+A coordenação pode criar um acesso de serviço para o Muse registrar
+propostas e resultados direto (tela Muse → "Acesso do Muse"); o
+token nunca aprova nada e pode ser revogado a qualquer momento.
 Ver `docs/REESTRUTURACAO_DOIS_MODOS.md`.
 
 ## Estado atual

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_config.dart';
 import 'app_session.dart';
@@ -187,6 +188,10 @@ class _CopilotPageState extends State<CopilotPage> {
               'hora: a proposta fica liberada para execução e o resultado '
               'é registrado depois, com auditoria.',
             ),
+            if (session.canPublish || session.canAdminUsers) ...[
+              const SizedBox(height: 16),
+              const _ServiceTokensSection(),
+            ],
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,
@@ -444,6 +449,317 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         FilledButton(
           onPressed: _confirm,
           child: Text(_refusing ? 'Recusar' : 'Aprovar'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Acesso do Muse (token de serviço), só para coordenação/administração.
+///
+/// O token permite ao Muse registrar propostas e resultados direto, sem
+/// conta de pessoa — e nada além disso: aprovar continua sendo humano.
+/// O segredo aparece uma única vez, na criação.
+class _ServiceTokensSection extends StatefulWidget {
+  const _ServiceTokensSection();
+
+  @override
+  State<_ServiceTokensSection> createState() => _ServiceTokensSectionState();
+}
+
+class _ServiceTokensSectionState extends State<_ServiceTokensSection> {
+  List<Map<String, dynamic>> _tokens = const [];
+  bool _loading = false;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _message(String value) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(value)));
+  }
+
+  Future<void> _load() async {
+    final session = AppSession.instance;
+    if (!session.authenticated) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final response = await http.get(
+        AppConfig.endpoint('/copilot/service-tokens'),
+        headers: session.authHeaders,
+      );
+      if (!mounted) return;
+      if (response.statusCode != 200) throw workflowResponseError(response);
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      setState(() {
+        _tokens = (data['items'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = workflowError(error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _create() async {
+    final session = AppSession.instance;
+    if (_busy || !session.authenticated) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _CreateTokenDialog(),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final response = await http.post(
+        AppConfig.endpoint('/copilot/service-tokens'),
+        headers: session.authHeaders,
+        body: jsonEncode({'name': name}),
+      );
+      if (!mounted) return;
+      if (response.statusCode != 201) throw workflowResponseError(response);
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      final secret = (data['token'] as Map?)?['secret']?.toString() ?? '';
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _SecretOnceDialog(secret: secret),
+      );
+      await _load();
+    } catch (error) {
+      if (mounted) _message(workflowError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revoke(Map<String, dynamic> token) async {
+    final session = AppSession.instance;
+    if (_busy || !session.authenticated) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Revogar acesso do Muse?'),
+        content: Text(
+          'O token "${token['name']}" para de funcionar na hora. '
+          'Propostas já registradas continuam na fila para decisão.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Revogar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final response = await http.delete(
+        AppConfig.endpoint('/copilot/service-tokens/${token['id']}'),
+        headers: session.authHeaders,
+      );
+      if (!mounted) return;
+      if (response.statusCode != 200) throw workflowResponseError(response);
+      _message('Acesso revogado e registrado na auditoria.');
+      await _load();
+    } catch (error) {
+      if (mounted) _message(workflowError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Acesso do Muse',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _create,
+                  icon: const Icon(Icons.key_outlined),
+                  label: const Text('Criar acesso'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Com um acesso ativo, o Muse registra propostas e '
+              'resultados direto, sem conta de pessoa. Ele nunca aprova '
+              'nada: a decisão continua sendo de quem revisa.',
+            ),
+            const SizedBox(height: 12),
+            if (_loading) const LinearProgressIndicator(),
+            if (_error != null)
+              Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error))
+            else if (!_loading && _tokens.isEmpty)
+              const Text('Nenhum acesso criado ainda.')
+            else
+              ..._tokens.map((token) {
+                final revoked = token['revoked'] == true;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    revoked ? Icons.key_off_outlined : Icons.key_outlined,
+                  ),
+                  title: Text(token['name']?.toString() ?? 'Sem nome'),
+                  subtitle: Text(
+                    revoked
+                        ? 'Revogado'
+                        : 'Criado por ${token['created_by'] ?? '—'} · '
+                              'vale até ${(token['expires_at'] ?? '').toString().split('T').first}',
+                  ),
+                  trailing: revoked
+                      ? null
+                      : TextButton(
+                          onPressed: _busy ? null : () => _revoke(token),
+                          child: const Text('Revogar'),
+                        ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CreateTokenDialog extends StatefulWidget {
+  const _CreateTokenDialog();
+
+  @override
+  State<_CreateTokenDialog> createState() => _CreateTokenDialogState();
+}
+
+class _CreateTokenDialogState extends State<_CreateTokenDialog> {
+  final _name = TextEditingController(text: 'muse');
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Criar acesso do Muse'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'O acesso vale por 90 dias e só permite registrar '
+              'propostas e resultados. Dê um nome para reconhecer '
+              'depois na auditoria.',
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _name,
+              decoration: InputDecoration(
+                labelText: 'Nome do acesso',
+                errorText: _error,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final name = _name.text.trim();
+            if (name.length < 3) {
+              setState(() => _error = 'Use pelo menos 3 letras.');
+              return;
+            }
+            Navigator.pop(context, name);
+          },
+          child: const Text('Criar acesso'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SecretOnceDialog extends StatelessWidget {
+  const _SecretOnceDialog({required this.secret});
+
+  final String secret;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Guarde este acesso agora'),
+      content: SizedBox(
+        width: 520,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Este código aparece uma única vez. Guarde em local '
+              'seguro (cofre de senhas) e entregue ao Muse pelo '
+              'canal combinado. Quem tiver o código pode registrar '
+              'propostas em nome do Muse — mas nunca aprovar nada.',
+            ),
+            const SizedBox(height: 16),
+            SelectableText(
+              secret,
+              style: const TextStyle(fontFamily: 'monospace'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: secret));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Código copiado.')),
+              );
+            }
+          },
+          icon: const Icon(Icons.copy_outlined),
+          label: const Text('Copiar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Já guardei'),
         ),
       ],
     );

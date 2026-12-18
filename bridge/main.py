@@ -25,6 +25,7 @@ from weakref import WeakValueDictionary
 import httpx
 
 import content_map
+import copilot_store
 import identity_store
 import mission_automation
 import mission_store
@@ -399,6 +400,24 @@ class ManualOpportunityCreate(BaseModel):
 
 class DraftReviewDecision(BaseModel):
     status: str
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class CopilotProposalCreate(BaseModel):
+    kind: str = Field(min_length=3, max_length=60)
+    title: str = Field(min_length=3, max_length=300)
+    description: str = Field(min_length=3, max_length=5000)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    risk: str = Field(default="baixo", max_length=20)
+
+
+class CopilotDecision(BaseModel):
+    decision: str
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class CopilotResult(BaseModel):
+    result: str
     note: str | None = Field(default=None, max_length=4000)
 
 
@@ -3164,3 +3183,106 @@ def mission_work_item_update(
             status_code=404,
             detail="Atividade complementar não encontrada.",
         )
+
+
+# ---------------------------------------------------------------------------
+# Muse (modo Avançado): propostas de ação com aprovação humana.
+# O Muse propõe; quem pode revisar aprova/recusa; a execução acontece fora
+# da bridge e o resultado é registrado. Nada é executado automaticamente e
+# nada é publicado sem aprovação (docs/REESTRUTURACAO_DOIS_MODOS.md).
+# ---------------------------------------------------------------------------
+
+
+def _require_copilot_access(session: dict[str, Any]) -> None:
+    if not (session.get("can_review", False) or session.get("can_publish", False)):
+        raise HTTPException(
+            status_code=403,
+            detail="O console Muse é do modo Avançado (revisão/coordenação).",
+        )
+
+
+@app.post("/copilot/proposals", status_code=201)
+def copilot_create_proposal(
+    payload: CopilotProposalCreate,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    try:
+        proposal = copilot_store.create_proposal(
+            kind=payload.kind,
+            title=payload.title,
+            description=payload.description,
+            payload=payload.payload,
+            risk=payload.risk,
+            proposed_by=session["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.get("/copilot/proposals")
+def copilot_list_proposals(
+    status: str | None = Query(default=None),
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    try:
+        items = copilot_store.list_proposals(status=status)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "items": items}
+
+
+@app.post("/copilot/proposals/{proposal_id}/decision")
+def copilot_decide_proposal(
+    proposal_id: int,
+    payload: CopilotDecision,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    if not session.get("can_review", False):
+        raise HTTPException(
+            status_code=403,
+            detail="Sua conta não tem permissão para aprovar propostas do Muse.",
+        )
+    try:
+        proposal = copilot_store.decide(
+            proposal_id,
+            actor=session["username"],
+            decision=payload.decision,
+            note=payload.note,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.post("/copilot/proposals/{proposal_id}/result")
+def copilot_record_result(
+    proposal_id: int,
+    payload: CopilotResult,
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    try:
+        proposal = copilot_store.record_result(
+            proposal_id,
+            actor=session["username"],
+            result=payload.result,
+            note=payload.note,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Proposta não encontrada.")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"ok": True, "proposal": proposal}
+
+
+@app.get("/copilot/audit")
+def copilot_audit(
+    session: dict[str, Any] = Depends(require_session),
+) -> dict[str, Any]:
+    _require_copilot_access(session)
+    return {"ok": True, "items": copilot_store.audit_trail()}

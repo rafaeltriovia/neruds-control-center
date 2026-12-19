@@ -50,3 +50,11 @@ Nunca adicione ao Git:
 - planilhas institucionais brutas;
 - keystores;
 - tokens, senhas, cookies ou certificados privados.
+
+
+## Agentes de IA e versionamento
+
+Agentes seguem `AGENTS.md`: nunca publicar/aprovar sozinhos, toda proposta
+com aprovação humana e auditoria. Versionamento SemVer; releases por tag
+`vX.Y.Z` com entrada correspondente no `CHANGELOG.md` (obrigatório em PRs
+que mudam comportamento).
